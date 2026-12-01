@@ -5,7 +5,7 @@
 // Local frames: +Y up the vehicle axis, origin on the bottom of the aft skirt. The windward (tiled) side of
 // the ship faces -Z; the flaps stand out along ±X.
 import * as THREE from 'three';
-import { lathe, box, rod, cylinder, plate, merge, xform, beam, mulberry32 } from '../core/geo.js';
+import { lathe, box, rod, cylinder, plate, merge, xform, beam, mulberry32, mergeVertices } from '../core/geo.js';
 import { steelSkin, bellTexture, flapTiles, PERIOD } from './textures.js';
 import { markCanvas } from '../core/logo.js';
 
@@ -28,7 +28,7 @@ function steelMaterial(skin, { soot = false, frost = [] } = {}) {
   m.userData.soot = { value: 0 };
   m.userData.frost = { value: 0 };
   const bands = frost.length ? frost : [[-1, -1]];
-  const bandGLSL = bands.map(([y0, y1]) => `smoothstep(${(y0 - 0.6).toFixed(2)}, ${(y0 + 0.6).toFixed(2)}, y) * (1.0 - smoothstep(${(y1 - 0.6).toFixed(2)}, ${(y1 + 0.6).toFixed(2)}, y))`).join(' + ');
+  const bandGLSL = bands.map(([y0, y1]) => `smoothstep(${(y0 - 2.2).toFixed(2)}, ${(y0 + 2.2).toFixed(2)}, y) * (1.0 - smoothstep(${(y1 - 2.2).toFixed(2)}, ${(y1 + 2.2).toFixed(2)}, y))`).join(' + ');
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSoot = m.userData.soot;
     sh.uniforms.uFrost = m.userData.frost;
@@ -42,32 +42,41 @@ float sh1(float x) { return fract(sin(x * 91.3) * 43758.5); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5), b = fract(sin(dot(i + vec2(1, 0), vec2(127.1, 311.7))) * 43758.5);
   float c = fract(sin(dot(i + vec2(0, 1), vec2(127.1, 311.7))) * 43758.5), d = fract(sin(dot(i + vec2(1, 1), vec2(127.1, 311.7))) * 43758.5);
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }`)
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }
+float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5); }
+// value noise in the hull's own space: no seam where the angle wraps
+float vn3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           float y = vLocal.y;
-          float ang = atan(vLocal.x, vLocal.z);
-          // soot
-          float col = floor(ang * 38.0);
-          float streak = 0.55 + 0.45 * sh1(col) * (0.6 + 0.4 * sin(y * 0.35 + sh1(col + 7.0) * 6.0));
+          vec3 hp = vLocal;
+          // soot gathers in long soft runs down the hull, never as a coat of paint and never in blocks
+          float streak = 0.62 * vn3(hp * vec3(2.6, 0.05, 2.6)) + 0.38 * vn3(hp * vec3(7.0, 0.11, 7.0) + 11.0);
           // returning boosters come back charred: dark brown-black over the top third (hot staging and the
           // flip through their own exhaust), streaked down the sides, scorched round the engine bay
-          float top = smoothstep(50.0, 63.0, y);
-          // bare steel stays bare between the streaks: soot gathers in runs, not as a coat of paint
-          float run = smoothstep(0.62, 0.95, streak);
+          float top = smoothstep(50.0, 63.0, y + 4.0 * (vn3(hp * vec3(0.9, 0.12, 0.9) + 5.0) - 0.5));
+          float run = smoothstep(0.42, 0.78, streak);
           float s = clamp(uSoot * (0.06 + 0.75 * run * (exp(-y / 16.0) + 0.55 * top) + 1.05 * top), 0.0, 0.97);
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.085, 0.07, 0.058), s);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.075, 0.07, 0.066), s);
           roughnessFactor = mix(roughnessFactor, 0.86, s);
           gSoot = s;
-          // frost: a solid white sheet over the cryogenic tanks that, as it warms, breaks up into long
-          // vertical streaks (frost sublimates and sheds downward), never round camouflage blotches
-          float n = vn(vec2(ang * 26.0, y * 0.22)) * 0.6 + vn(vec2(ang * 90.0, y * 0.7)) * 0.4;
-          float drip = smoothstep(0.6, 0.95, vn(vec2(ang * 140.0, y * 0.12)));
+          // frost: a thin matte rime over the cryogenic tanks, heavier in soft patches and long vertical runs,
+          // ragged where each tank ends, with the steel still glinting through where it is thin. As the hull warms
+          // it sheds from the edges of those patches in streaks.
+          float lum0 = dot(diffuseColor.rgb, vec3(0.3333));
+          float n = vn3(hp * vec3(1.1, 0.16, 1.1)) * 0.6 + vn3(hp * vec3(3.4, 0.45, 3.4) + 3.0) * 0.4;
+          float runs = vn3(hp * vec3(5.5, 0.07, 5.5) + 9.0);
+          float patchy = vn3(hp * vec3(0.38, 0.11, 0.38) + 21.0);
+          y += 2.4 * (vn3(hp * vec3(0.7, 0.0, 0.7) + 17.0) - 0.5);
           float band = clamp(${bandGLSL}, 0.0, 1.0);
-          float cover = uFrost * 1.25 - 0.1 + 0.25 * drip;          // 1 = full sheet, falling to 0
-          float f = band * smoothstep(n - 0.06, n + 0.06, cover) * smoothstep(0.0, 0.15, uFrost);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.9) * (0.92 + 0.12 * n), f);
-          roughnessFactor = mix(roughnessFactor, 0.93, f);
+          float cover = uFrost * 1.25 - 0.1 + 0.25 * smoothstep(0.55, 0.9, runs);          // 1 = full sheet, falling to 0
+          float thick = clamp(smoothstep(0.22, 0.78, patchy) + 0.3 * (runs - 0.5) + 0.3 * (n - 0.5), 0.0, 1.0);
+          float f = smoothstep(0.0, 0.85, band) * smoothstep(n - 0.1, n + 0.1, cover) * smoothstep(0.0, 0.15, uFrost) * mix(0.3, 0.9, thick);
+          f *= smoothstep(0.05, 0.3, lum0);                 // the black tiles are insulators: no frost forms on them
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.62, 0.66) * (0.8 + 0.22 * thick) * (0.82 + 0.3 * lum0), f);   // the welds and plate tones still read through the rime
+          roughnessFactor = mix(roughnessFactor, 0.9, f);
           gFrost = f;
         }`)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(mix(metalnessFactor, 0.1, smoothstep(0.15, 0.55, gSoot)), 0.0, gFrost);   // soot and frost are not metal');
@@ -170,6 +179,45 @@ function gridFin() {
   return merge(parts);
 }
 
+/**
+ * A flap as one smooth solid: the planform (x out from the hinge, y up the vehicle) extruded along z with fully
+ * rounded edges, thinning toward the tip like the real welded box section. Returns its leeward half (steel) and
+ * its windward (-z) half, where the heat-shield tiles wrap round the edges; the two meet along the edge line.
+ */
+function flapGeo(pf, thick, mirror, taper = 0.5) {
+  const shape = new THREE.Shape(pf.map(([x, y]) => new THREE.Vector2(x, y)));
+  const bs = Math.min(0.26, thick * 0.55), bt = thick * 0.47;
+  let g = new THREE.ExtrudeGeometry(shape, { depth: thick - 2 * bt, bevelEnabled: true, bevelSize: bs, bevelOffset: -bs, bevelThickness: bt, bevelSegments: 6, curveSegments: 4 });
+  g.translate(0, 0, -(thick - 2 * bt) / 2);
+  g.deleteAttribute('normal'); g.deleteAttribute('uv');
+  g = mergeVertices(g, 1e-4);
+  const p = g.attributes.position;
+  let span = 0;
+  for (let i = 0; i < p.count; i++) span = Math.max(span, p.getX(i));
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    p.setZ(i, p.getZ(i) * (1 - taper * THREE.MathUtils.clamp(x / span, 0, 1)));
+    if (mirror) p.setX(i, -x);
+  }
+  if (mirror) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } }
+  g.computeVertexNormals();
+  const n = g.attributes.normal, ix = g.index.array;
+  const uvOf = (geo) => { const q = geo.attributes.position, uv = new Float32Array(q.count * 2); for (let i = 0; i < q.count; i++) { uv[i * 2] = q.getX(i); uv[i * 2 + 1] = q.getY(i); } geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); return geo; };
+  const halves = [[[], []], [[], []]];      // [leeward, windward] x [positions, normals]
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i], b = ix[i + 1], c = ix[i + 2];
+    const [hp, hn] = halves[p.getZ(a) + p.getZ(b) + p.getZ(c) > -1e-4 ? 0 : 1];
+    for (const v of [a, b, c]) { hp.push(p.getX(v), p.getY(v), p.getZ(v)); hn.push(n.getX(v), n.getY(v), n.getZ(v)); }
+  }
+  const make = ([hp, hn]) => {
+    const q = new THREE.BufferGeometry();
+    q.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3));
+    q.setAttribute('normal', new THREE.Float32BufferAttribute(hn, 3));
+    return uvOf(q);
+  };
+  return { body: make(halves[0]), windward: make(halves[1]) };
+}
+
 function flapPlanform(rootLow, rootHigh, span, tipLow, tipHigh) {
   return [[0, rootLow], [span, tipLow], [span, tipHigh], [0, rootHigh]];
 }
@@ -235,6 +283,13 @@ export function buildBooster() {
     const a = rand() * Math.PI * 2, y = 3 + rand() * 64;
     hardware.push(xform(box(0.25 + rand() * 0.5, 0.2 + rand() * 0.5, 0.18), { x: Math.sin(a) * (R + 0.06), y, z: Math.cos(a) * (R + 0.06), ry: a }));
   }
+  // four long aft chines over the pressure vessels and batteries, at the grid-fin stations
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + i * Math.PI / 2;
+    const g = lathe([[0.0, 1.2], [0.5, 1.9], [0.78, 3.2], [0.78, 17.6], [0.55, 19.4], [0.0, 20.6]], { seg: 28, vScale: PERIOD, uvY: true });
+    g.applyMatrix4(new THREE.Matrix4().makeScale(1.45, 1, 0.82));       // wide and shallow
+    race.push(xform(g, { x: Math.sin(a) * (R - 0.12), z: Math.cos(a) * (R - 0.12), ry: a }));
+  }
   // chines around the aft skirt (the engine section heat shield lip)
   const skirtLip = lathe([[R, 3.4], [R + 0.08, 3.45], [R + 0.08, 3.7], [R, 3.75]], { seg: 160, vScale: PERIOD, uvY: true });
 
@@ -272,17 +327,17 @@ export function buildBooster() {
   // booster. Twelve soft, widening, back-swept cones, brightest along their core and fading to nothing at their
   // edges and tips, overlap into one ring of fire.
   const VL = 26;
-  const ventGeo = new THREE.ConeGeometry(7.5, VL, 32, 8, true);
+  const ventGeo = new THREE.ConeGeometry(8.5, VL, 32, 8, true);
   ventGeo.translate(0, -VL / 2, 0);   // apex at the vent, opening outward along -y
   const ventMat = new THREE.ShaderMaterial({
     uniforms: { uI: { value: 0 }, uTime: { value: 0 } },
     vertexShader: '#include <common>\n#include <logdepthbuf_pars_vertex>\nvarying float vA; varying vec3 vN, vV;\nvoid main(){ vA = -position.y / ' + VL.toFixed(1) + '; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv;\n#include <logdepthbuf_vertex>\n}',
-    fragmentShader: '#include <common>\n#include <logdepthbuf_pars_fragment>\nuniform float uI, uTime; varying float vA; varying vec3 vN, vV;\nvoid main(){\n#include <logdepthbuf_fragment>\n float core = pow(abs(dot(normalize(vN), normalize(vV))), 3.5);   // a soft volume: bright through the middle, gone at the silhouette\n float along = smoothstep(0.0, 0.08, vA) * pow(1.0 - vA, 2.6);   // ignites at the vent, thins out toward the tip\n float flick = 0.88 + 0.12 * sin(uTime * 23.0 + vA * 5.0);\n vec3 c = mix(vec3(1.0, 0.86, 0.62), vec3(1.0, 0.42, 0.12), smoothstep(0.05, 0.6, vA));\n gl_FragColor = vec4(c * core * along * flick * uI, 1.0); }',
+    fragmentShader: '#include <common>\n#include <logdepthbuf_pars_fragment>\nuniform float uI, uTime; varying float vA; varying vec3 vN, vV;\nvoid main(){\n#include <logdepthbuf_fragment>\n float core = pow(abs(dot(normalize(vN), normalize(vV))), 4.5);   // a soft volume: bright through the middle, gone at the silhouette\n float along = smoothstep(0.0, 0.3, vA) * pow(max(1.0 - vA, 0.0), 2.2);   // ignites at the vent, thins out toward the tip\n float flick = 0.86 + 0.14 * sin(uTime * 23.0 + vA * 5.0) * sin(uTime * 7.3 + vA * 11.0);\n vec3 c = mix(vec3(1.0, 0.86, 0.62), vec3(1.0, 0.42, 0.12), smoothstep(0.05, 0.6, vA));\n gl_FragColor = vec4(c * core * along * flick * uI, 1.0); }',
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   const vents = new THREE.Group();
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
     const m = new THREE.Mesh(ventGeo, ventMat);
     // out of the vent, tipped 50 degrees back toward the booster's tail
     const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)).multiplyScalar(Math.cos(0.87)).add(new THREE.Vector3(0, -Math.sin(0.87), 0)).normalize();
@@ -358,36 +413,41 @@ export function buildShip() {
   }
   const hull = lathe(prof, { seg: 192, vScale: PERIOD, uvY: true });
   group.add(new THREE.Mesh(hull, steel));
+  // leeward raceway: the cable and pipe cover running up the back of the ship, and its quick-disconnect plate
+  {
+    const cover = lathe([[0.0, 3.2], [0.3, 3.7], [0.3, 30.0], [0.0, 30.8]], { seg: 16, vScale: PERIOD, uvY: true });
+    cover.applyMatrix4(new THREE.Matrix4().makeScale(1.5, 1, 0.75));
+    const a = 0.62;
+    group.add(new THREE.Mesh(merge([xform(cover, { x: Math.sin(a) * (R - 0.06), z: Math.cos(a) * (R - 0.06), ry: a })]), steel));
+  }
   group.add(hullMark(R, 0.0, 24.0, 2.2));           // leeward steel side, mid-body, the way flight hardware carries its mark
 
   // ----- flaps -----
   const tiles = flapTiles();
   tiles.map.repeat.set(1 / 3, 1 / 3); tiles.rm.repeat.set(1 / 3, 1 / 3);
-  const tileMat = new THREE.MeshStandardMaterial({ map: tiles.map, roughness: 0.88, metalness: 0.0, color: 0xffffff, side: THREE.DoubleSide });
+  const tileMat = new THREE.MeshStandardMaterial({ map: tiles.map, roughness: 0.88, metalness: 0.0, color: 0xffffff });
   // flaps: the same rolled steel as the hull (UVs are metres, so scale the hull texture to its real size)
   const fMap = skin.map.clone(), fRm = skin.rm.clone();
   for (const tx of [fMap, fRm]) { tx.repeat.set(1 / 28.27, 1 / PERIOD); tx.needsUpdate = true; }
-  const flapSteel = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: fMap, roughnessMap: fRm, metalnessMap: fRm, roughness: 1, metalness: 1, side: THREE.DoubleSide });
+  const fBump = skin.bump.clone(); fBump.repeat.set(1 / 28.27, 1 / PERIOD); fBump.needsUpdate = true;
+  const flapSteel = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: fMap, roughnessMap: fRm, metalnessMap: fRm, bumpMap: fBump, bumpScale: 0.12, roughness: 1, metalness: 1 });
   const aft = flapPlanform(1.4, 12.0, 3.7, 2.4, 9.6);
   const fwd = flapPlanform(39.0, 46.5, 2.35, 40.6, 45.3);
   const flapParts = [], flapTilesParts = [];
   const flap = (pf, side, rootR, yaw, thick) => {
-    const g = plate(pf, thick, 0.05);
-    const t = plate(pf, 0.04);
     // planform drawn in the X-Y plane; thickness along Z. Put it on the ±X side.
-    const place = (geo, dz) => {
-      geo.translate(0, 0, dz);
-      if (side < 0) geo.applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1));
+    const place = (geo) => {
       geo.translate(side * rootR, 0, 0);
       geo.applyMatrix4(new THREE.Matrix4().makeRotationY(yaw));
       return geo;
     };
-    flapParts.push(place(g, 0));
-    flapTilesParts.push(place(t, -thick / 2 - 0.03));
+    const { body, windward } = flapGeo(pf, thick, side < 0);
+    flapParts.push(place(body));
+    flapTilesParts.push(place(windward));
   };
   for (const side of [1, -1]) {
-    flap(aft, side, R - 0.1, 0, 0.5);
-    flap(fwd, side, 3.35, side * -0.42, 0.38);
+    flap(aft, side, R - 0.1, 0, 0.62);
+    flap(fwd, side, 3.35, side * -0.42, 0.46);
   }
   // hinge fairings
   for (const side of [1, -1]) {
@@ -395,12 +455,12 @@ export function buildShip() {
   }
   // chines along the sides between the flaps
   for (const side of [1, -1]) {
-    flapParts.push(plate([[0, 12.5], [0.55, 13.5], [0.55, 37.0], [0, 39.5]].map(([x, y]) => [x, y]), 0.16).translate(0, 0, 0).applyMatrix4(new THREE.Matrix4().makeScale(side, 1, 1)).translate(side * (R - 0.02), 0, 0));
+    const ch = flapGeo([[0, 12.3], [0.5, 13.6], [0.5, 37.2], [0, 39.6]], 0.3, side < 0, 0.0);
+    flapParts.push(ch.body.translate(side * (R - 0.04), 0, 0));
+    flapTilesParts.push(ch.windward.translate(side * (R - 0.04), 0, 0));
   }
   const flapMesh = new THREE.Mesh(merge(flapParts), flapSteel);
   const flapTileMesh = new THREE.Mesh(merge(flapTilesParts), tileMat);
-  // Fix tile UVs: planar mapping in metres so the hexes are not stretched
-  planarUV(flapTileMesh.geometry, 'xy', 1);
   group.add(flapMesh, flapTileMesh);
 
   // ----- engines inside the aft skirt -----
@@ -423,7 +483,10 @@ export function buildShip() {
     const brace = rod([0, 1.0, R - 0.2], [0, -4.2, R + 2.3], 0.18, 8);
     const foot = cylinder(1.1, 0.35, -5.35, 20);
     foot.translate(0, 0, R + 2.6);
-    leg.add(new THREE.Mesh(merge([strut, brace, foot]), legMat));
+    // pivot at the strut's hinge on the skirt, so main.js can swing the leg out (rotation.x 0.3 = stowed flush)
+    const legGeo = merge([strut, brace, foot]); legGeo.translate(0, -4.0, -(R - 0.2));
+    const legMesh = new THREE.Mesh(legGeo, legMat); legMesh.position.set(0, 4.0, R - 0.2);
+    leg.add(legMesh);
     legs.add(leg);
   }
   legs.visible = false;

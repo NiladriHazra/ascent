@@ -93,31 +93,29 @@ function Controls({ store, actions }) {
   );
 }
 
+// The opening is the pad itself: the stack on the mount at dawn, live, with one control. Launch starts the
+// terminal count; the scene was never hidden, so nothing cuts away.
 function Title({ canvas, onLaunch, ready }) {
   const [gone, setGone] = useState(false);
-  const word = 'ASCENT';
   useEffect(() => {
     const k = (e) => { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); launch(); } };
     addEventListener('keydown', k, { capture: true });
     return () => removeEventListener('keydown', k, { capture: true });
   });
-  function launch() { if (gone) return; setGone(true); onLaunch(); }
+  function launch() { if (gone || !ready) return; setGone(true); onLaunch(); }
   return (
     <div className={`ascent-title${gone ? ' gone' : ''}`}>
-      <div className="wrap">
-        <span className="eyebrow">Starship · Earth to Moon</span>
-        <h1 aria-label={word}>{[...word].map((c, i) => <span key={i} style={{ animationDelay: `${0.2 + i * 0.1}s` }}>{c}</span>)}</h1>
-        <p>Dawn on the Gulf coast. Thirty-three engines, every layer of the sky, a booster caught by its tower, and three days to the Moon.</p>
-        <div className="launch">
-          <GlassSurface width={232} height={60} borderRadius={30} backdrop={canvas} brightness={60} opacity={0.9} blur={8} displace={0.4} distortionScale={-120} saturation={1.4}>
-            <button type="button" onClick={launch} disabled={!ready} aria-label="Launch">
-              <span className="shine">{ready ? 'Launch' : 'Preparing'}</span>
-            </button>
-          </GlassSurface>
-        </div>
+      <span className="eyebrow">Starship · Starbase, Texas · Pad A</span>
+      <div className="launch">
+        <span className="status"><i className={ready ? 'go' : ''} />{ready ? 'Vehicle is go for launch' : 'Loading the pad'}</span>
+        <GlassSurface width={220} height={58} borderRadius={29} backdrop={canvas} brightness={60} opacity={0.9} blur={8} displace={0.4} distortionScale={-120} saturation={1.4}>
+          <button type="button" onClick={launch} disabled={!ready} aria-label="Launch">
+            <span className="shine">Launch</span>
+          </button>
+        </GlassSurface>
         <span className="hint">Space to launch · drag to look · sound on</span>
-        <span className="signature"><img src={MARK} alt="" width="16" height="16" />A Runable film</span>
       </div>
+      <span className="signature"><img src={MARK} alt="" width="16" height="16" />A Runable film</span>
     </div>
   );
 }

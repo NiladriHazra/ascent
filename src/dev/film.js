@@ -6,6 +6,7 @@
 //                                   15 extra frames at each end for dissolves (tools/film_encode2.py)
 //   ?film&stills=side:163,catch:440   one still per rig:time pair (s_side_163.jpg ...), for inspection
 //   ?film&cut=v2&from=K          resume at shot K after a crash
+//   ?film&site=-18:200&fps=30     the site as a visitor sees it (director, automatic speed), p_00000.jpg ...
 //
 // A shot is { rig, t0, t1, secs, ...camera }:
 //   rig 'orbit' frames the subject freely: target ('ship'|'booster'|'pad'), yaw, pitch, dist, lift
@@ -44,6 +45,21 @@ const CUTS = {
     { rig: 'orbit', target: 'ship', t0: M.T_LAND - 10, t1: M.T_LAND + 2, secs: 6.0, yaw: [0.86, 1.02], pitch: [0.18, 0.13], dist: [178, 162], lift: 0 },
   ],
 };
+
+// The film cut from the site itself: [from, to] mission seconds, each inside one director shot (see
+// tools/director_map.mjs for which shot plays when). About 50 s after the dissolves.
+const SITE_CUT = [
+  [-11.0, -7.5],                     // stackup: the frosted stack, the tower
+  [-5.0, -2.2],                      // mount: ignition, low and close
+  [-2.2, 2.6],                       // pad: ignition to liftoff
+  [9.0, 14.0],                       // lagoon: clearing the tower, mirrored in the water
+  [163.0, 169.0],                    // stageClose: hot staging
+  [403.0, 412.5],                    // burnAir: the booster's landing burn, low over the coast
+  [442.5, 448.6],                    // catchClose: into the arms
+  [2595.0, 2620.0],                  // dock: ship and tanker over the Earth
+  [M.T_LAND - 14.5, M.T_LAND - 7.6], // lowDust: thrusters raising the regolith
+  [M.T_LAND - 5.5, M.T_LAND + 4.8],  // landing: touchdown, then stillness
+];
 
 const ease = (x) => x * x * (3 - 2 * x);
 const val = (v, p, d) => (v === undefined ? d : Array.isArray(v) ? v[0] + (v[1] - v[0]) * p : v);
@@ -93,6 +109,63 @@ export async function renderFilm() {
   const cvs = A.renderer.domElement;
   let frame = 0;
   cvs.addEventListener('webglcontextlost', () => { console.log('[film] CONTEXT LOST at frame', frame); post('lost.txt', String(frame)); });
+
+  if (P.get('site')) {
+    // What a visitor sees: the director's own cuts and the automatic speed, from mission time FROM to TO,
+    // one file per video frame (p_00000.jpg ...).
+    const [from, to] = P.get('site').split(':').map(Number);
+    window.__camMove = null;
+    A.setDirector(true);
+    A.setWarp(1);
+    A.t = from;
+    A.play(true);
+    const pending = [];
+    while (A.t < to) {
+      const blob = await grab(cvs);
+      pending.push(post(`p_${String(frame).padStart(5, '0')}.jpg`, blob));
+      if (pending.length > 6) await pending.shift();
+      frame++;
+      if (frame % 60 === 0) console.log('[film] site', frame, A.t.toFixed(1), A.rig);
+    }
+    await Promise.all(pending);
+    await post('done.txt', String(frame));
+    window.__filmDone = frame;
+    return;
+  }
+
+  if (P.get('cut') === 'site') {
+    // The film as the site plays it: each segment runs the director's own shot at the automatic speed, from
+    // one mission time to another (f_00000.jpg ...). frames.json logs [segment, mission time] per frame so the
+    // edit and the soundtrack can be laid against the real events.
+    window.__camMove = null;
+    A.setDirector(true);
+    A.setWarp(1);
+    const log = [], pending = [];
+    const only = P.has('seg') ? Number(P.get('seg')) : -1;    // one shot per browser: the headless GPU is steadier
+    for (let k = 0; k < SITE_CUT.length; k++) {
+      if (only >= 0 && k !== only) continue;
+      const [from, to] = SITE_CUT[k];
+      A.play(false);
+      A.t = from;
+      for (let j = 0; j < 60; j++) await nextRender();      // the shot settles: exposure, trails, rig easing
+      A.t = from;
+      A.play(true);
+      while (A.t < to) {
+        log.push([k, Number(A.t.toFixed(3))]);
+        const blob = await grab(cvs);
+        const name = only >= 0 ? `g${k}_${String(frame).padStart(5, '0')}.jpg` : `f_${String(frame).padStart(5, '0')}.jpg`;
+        pending.push(post(name, blob));
+        if (pending.length > 6) await pending.shift();
+        frame++;
+        if (frame % 60 === 0) console.log('[film] site cut', frame, k, A.t.toFixed(1), A.rig);
+      }
+    }
+    await Promise.all(pending);
+    await post(only >= 0 ? `frames_${only}.json` : 'frames.json', JSON.stringify(log));
+    await post('done.txt', String(frame));
+    window.__filmDone = frame;
+    return;
+  }
 
   if (P.get('stills')) {
     for (const pair of P.get('stills').split(',')) {

@@ -264,10 +264,10 @@ void main() {
     if (tcl > 0.0 && tG < 0.0) {
       vec3 pc = ro + rd * tcl;
       float hc = length(pc) - RG;
-      float shell = exp(-pow((hc - 95.0) / 4.0, 2.0));
+      float shell = exp(-pow((hc - 95.0) / 11.0, 2.0));   // wide and soft: a faint glow, never a drawn line
       float nightC = 1.0 - smoothstep(-0.12, 0.04, dot(normalize(pc), sun));
       float nearK = 1.0 - smoothstep(9000.0, 20000.0, length(ro));
-      rad += vec3(0.45, 1.0, 0.4) * shell * nightC * nearK * uSunI * 0.005;
+      rad += vec3(0.55, 0.85, 0.6) * shell * nightC * nearK * uSunI * 0.0012;
     }
   }
   if (!gotC) { radC = rad; TC = T; }

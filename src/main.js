@@ -28,8 +28,10 @@ import { createAudio } from './audio.js';
 import { buildStation } from './space/station.js';
 import { createSatellites } from './space/satellites.js';
 import { createMoon } from './space/moon.js';
-import { createLunarSite } from './space/lunarsite.js';
+import { createLunarSite, PATCH_SOLID } from './space/lunarsite.js';
 import { createTrajectory } from './fx/trajectory.js';
+import { createLunarDust } from './fx/lunardust.js';
+import { createEntryGlow } from './fx/entry.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -106,8 +108,19 @@ const MOON_PAD = M.toPad(M.MOON_C, new THREE.Vector3());
 const trajectory = createTrajectory();
 scene.add(trajectory.line);
 const SITE_PAD = M.toPad(M.SITE, new THREE.Vector3());
-const thrusterFire = createEngineFire(ship.userData.thrusterSpots, 0.4, { cluster: 1.2, seed: 9, faint: true });
+const thrusterFire = createEngineFire(ship.userData.thrusterSpots, 0.4, { cluster: 1.2, seed: 9, thruster: true });
 ship.add(thrusterFire.group);
+const lunarDust = createLunarDust();
+lunarDust.group.quaternion.copy(lunarSite.mesh.quaternion);
+scene.add(lunarDust.group);
+const entryGlow = createEntryGlow();
+booster.add(entryGlow.mesh);
+// Earthlight for the vehicle near the Moon (the Earth is the second lamp out there), and work lights for the
+// docked ships once the orbit takes them into the Earth's shadow.
+const earthLight = new THREE.DirectionalLight(new THREE.Color().setRGB(0.6, 0.74, 1.0), 0);
+scene.add(earthLight, earthLight.target);
+const workLights = [new THREE.PointLight(0xfff1dc, 0, 260, 2), new THREE.PointLight(0xfff1dc, 0, 260, 2)];
+scene.add(...workLights);
 
 // ---------------------------------------------------------------- sun
 const sunLight = new THREE.DirectionalLight(0xffffff, 20);
@@ -336,12 +349,22 @@ const ringRelease = (() => {
   };
 })();
 const _rollQ = new THREE.Quaternion(), _yAxis = new THREE.Vector3(0, 1, 0);
+const LAND_REF_KM = (() => {
+  // a point far out along the level downrange direction at the landing site (so "toward the Moon's centre" from it is level, uprange)
+  const d = M.SITE.clone().sub(M.shipPos(M.T_LAND - 300, new THREE.Vector3()));
+  d.addScaledVector(M.SITE_N, -d.dot(M.SITE_N)).normalize();
+  return M.MOON_C.clone().addScaledVector(d, 1e6);
+})();
 function computeState(tt) {
   S.t = tt;
   M.shipPos(tt, S.shipKm); M.boosterPos(tt, S.boosterKm);
   M.toPad(S.shipKm, S.ship); M.toPad(S.boosterKm, S.booster);
   M.shipAxis(tt, S.shipAxis); M.boosterAxis(tt, S.boosterAxis);
-  M.orient(S.shipAxis, S.shipKm, M.primary(S.shipKm), S.shipQ);
+  // Coming down to the Moon the "down" that sets the ship's roll is swapped for a level, uprange reference, which
+  // gives the same attitude while the ship is tilted and stays defined when it stands vertical over the pad (the
+  // true down is then parallel to its axis, and the roll used to snap at touchdown).
+  if (tt > M.T_LAND - 200) M.orient(S.shipAxis, LAND_REF_KM, M.MOON_C, S.shipQ);
+  else M.orient(S.shipAxis, S.shipKm, M.primary(S.shipKm), S.shipQ);
   S.shipQ.multiply(_rollQ.setFromAxisAngle(_yAxis, M.shipRoll(tt)));
   M.orient(S.boosterAxis, S.boosterKm, S.earthKm, S.boosterQ);
   S.shipAlt = S.shipKm.length() - M.RG;
@@ -406,8 +429,9 @@ let wall = 0, envTimer = 99;
 let lastEnvRig = null;
 const lastEnvPos = new THREE.Vector3(1e9, 0, 0);
 let lastEnvAlt = -1e9;
-const camWorld = new THREE.Vector3(), lookWorld = new THREE.Vector3();
+const camWorld = new THREE.Vector3(), lookWorld = new THREE.Vector3(), _camLocal = new THREE.Vector3();
 const sunTransmission = new THREE.Color();
+let subjectLit = 1;
 const stats = document.getElementById('stats');
 let frames = 0, fpsT = 0, rigName = 'pad', lastT = t;
 
@@ -429,13 +453,20 @@ function frame() {
   S.focusBooster = false;
 
   rigName = director ? directorRig(wall) : (manualRig || 'pad');
-  if (rigName === 'booster' || rigName === 'catch') S.focusBooster = true;
+  if (rigName === 'booster' || rigName === 'catch' || rigs[rigName].booster) S.focusBooster = true;
   const shot = rigs[rigName].get(S, rigName === 'chase' ? chaseShot : undefined);
   if (window.__camMove) window.__camMove(shot, S, t);   // the film renderer's per-shot camera moves
   camWorld.copy(shot.pos); lookWorld.copy(shot.look);
+  // On the Moon no camera may go under the ground: the surface is drawn one-sided, so from below it
+  // vanishes and the stars show through. Keep every rig a few metres above the terrain under it.
+  if (camWorld.distanceTo(SITE_PAD) < 6.0e4) {
+    lunarSite.toLocal(_v.copy(camWorld).sub(SITE_PAD), _camLocal);
+    const floor = lunarSite.groundAt(_camLocal.x, _camLocal.y) + 4;
+    if (_camLocal.z < floor) camWorld.addScaledVector(lunarSite.n, floor - _camLocal.z);
+  }
   const en = M.engines(t, engineState);
   const nearPad = Math.max(0, 1 - camWorld.distanceTo(S.booster) / 900) * en.booster * Math.exp(-S.shipAlt / 2);
-  if (nearPad > 0.001) camWorld.add(_v.set(Math.sin(wall * 61), Math.sin(wall * 47 + 1), Math.sin(wall * 53 + 2)).multiplyScalar(0.25 * nearPad));
+  if (nearPad > 0.001) camWorld.add(_v.set(Math.sin(wall * 23), Math.sin(wall * 17 + 1), Math.sin(wall * 19 + 2)).multiplyScalar(0.06 * nearPad));   // a tremor, slow enough to stay smooth at 30 fps
 
   origin.copy(camWorld);
   camera.position.set(0, 0, 0);
@@ -445,7 +476,7 @@ function frame() {
 
   site.position.copy(origin).negate();
   const camAlt = (_w.copy(camWorld).sub(EARTH_C).length() - M.RG * 1000) / 1000;
-  site.visible = camAlt < 6;   // above this the ray-traced planet draws the coast; the flat disc would show its edges
+  site.visible = camAlt < 2.4;   // above this the ray-traced planet draws the coast; the flat disc would show its edges (the ascent's air-to-air cameras start above the site and only ever see the planet)
   booster.position.copy(S.booster).sub(origin);
   booster.quaternion.copy(S.boosterQ);
   ship.position.copy(S.ship).sub(origin);
@@ -470,14 +501,14 @@ function frame() {
     sats.uniforms.uSun.value.copy(SUN);
   }
   // satellites are specks around Earth: from cislunar space or the Moon they are far below one pixel
-  sats.points.visible = _w.copy(camWorld).sub(EARTH_C).length() < 6.0e7;
+  sats.points.visible = _w.copy(camWorld).sub(EARTH_C).length() < 6.0e7 && (t > M.EV.BOOSTBACK_END + 2 || camAlt > 120);   // no points of light in the daytime sky of the launch
 
   // ---- hot staging: fire through the vents; later the ring is thrown away and tumbles off on its own ----
   {
     const ring = booster.userData.ring;
     const k = THREE.MathUtils.smoothstep(t, M.EV.HOTSTAGE - 1.4, M.EV.HOTSTAGE - 0.6) * (1 - THREE.MathUtils.smoothstep(t, M.EV.HOTSTAGE + 1.2, M.EV.HOTSTAGE + 2.4));
     ring.userData.vents.visible = k > 0.01;
-    ring.userData.ventMat.uniforms.uI.value = 9 * k;
+    ring.userData.ventMat.uniforms.uI.value = 5.5 * k;
     ring.userData.ventMat.uniforms.uTime.value = wall;
     const tj = M.EV.RING_JETTISON;
     if (t < tj) {
@@ -507,31 +538,41 @@ function frame() {
   const frost = 1 - THREE.MathUtils.smoothstep(t, 2, 55);
   booster.userData.frost.value = frost;
   ship.userData.frost.value = frost * (t < M.EV.HOTSTAGE ? 1 : 0);
-  const open = t < M.EV.CATCH - 30 ? (t < 0 ? 0.15 : 1.0) : 1.0 - THREE.MathUtils.smoothstep(t, M.EV.CATCH - 3, M.EV.CATCH + 1);
+  const open = t < M.EV.CATCH - 30 ? (t < 0 ? 0.15 : 1.0) : 1.0 - THREE.MathUtils.smoothstep(t, M.EV.CATCH - 5, M.EV.CATCH - 0.8);
   pad.userData.setArms(open * 0.85);
 
   const airB = Math.exp(-(S.boosterKm.length() - M.RG) / 8), airS = Math.exp(-S.shipAlt / 8);
+  // the later burns in vacuum (departure, the lunar descent) show a fainter bell of exhaust
+    const lateBurn = THREE.MathUtils.smoothstep(t, M.T_TLI0 - 5, M.T_TLI0 + 6);
+    boosterFire.bell = 1; shipFire.bell = Math.max(1 - THREE.MathUtils.smoothstep(t, 200, 232), 0.4 * lateBurn); shipFire.softBell = lateBurn;   // the launch shows the spreading vacuum plume; later burns keep their nozzle glow
   boosterFire.update(en.booster, (i) => {
     const ring = booster.userData.engines[i][3];
     return en.boosterCount === 33 || (en.boosterCount === 13 && ring < 2) || (en.boosterCount === 3 && ring === 0);
   }, airB, wall);
-  shipFire.update(Math.max(en.ship, en.landing), (i) => {
+  shipFire.update(en.ship, (i) => {   // the last ninety seconds are flown on the thrusters high on the hull: the Raptors are out
     const vac = ship.userData.engines[i][3] === 1;
     return true;
   }, airS, wall);
   thrusterFire.update(en.landing, () => true, 0, wall);
-  ship.userData.legs.visible = t > M.T_LAND - 260;
+  {
+    // the legs swing out from the skirt late in the descent and lock well before the ground
+    const dep = THREE.MathUtils.smoothstep(t, M.T_LAND - 143, M.T_LAND - 104);   // on camera, in the last kilometres
+    const legs = ship.userData.legs;
+    legs.visible = t > M.T_TLI1 && dep > 0;
+    for (const leg of legs.children) leg.children[0].rotation.x = 0.3 * (1 - dep);
+  }
   ship.userData.pods.visible = t > M.T_TLI1;
   {
     // the Moon and the landing site
     moon.mesh.position.copy(MOON_PAD).sub(origin);
+    moon.mesh.visible = t > M.EV.BOOSTBACK_END + 2 || camAlt > 150;   // in the daytime sky of the launch its night side would draw as a black disc on the blue
     const mu = moon.uniforms;
     mu.uSun.value.copy(SUN);
     mu.uEarthDir.value.copy(EARTH_C).sub(MOON_PAD).normalize();
     mu.uPix.value = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, renderer.domElement.height);
-    const nearSite = camWorld.distanceTo(SITE_PAD) < 4.0e5;
+    const nearSite = camWorld.distanceTo(SITE_PAD) < 1.6e6;
     lunarSite.mesh.visible = nearSite;
-    mu.uSiteCos.value = nearSite ? Math.cos(54000 / 1737400) : 2.0;
+    mu.uSiteCos.value = nearSite ? Math.cos(PATCH_SOLID) : 2.0;
     lunarSite.mesh.position.copy(SITE_PAD).sub(origin);
     const lu = lunarSite.uniforms;
     lu.uPix.value = mu.uPix.value;
@@ -539,9 +580,31 @@ function frame() {
     lunarSite.toLocal(SUN, lu.uSunLocal.value);
     lunarSite.toLocal(_v.copy(EARTH_C).sub(SITE_PAD).normalize(), lu.uEarthLocal.value);
     lunarSite.toLocal(_v.copy(S.ship).sub(SITE_PAD), lu.uLanderLocal.value);
-    lu.uBlast.value = THREE.MathUtils.smoothstep(t, M.T_LAND - 40, M.T_LAND);
+    lu.uBlast.value = THREE.MathUtils.smoothstep(t, M.T_LAND - 22, M.T_LAND - 2);
+    // dust under the thrusters: from about fifty metres up, thickest at touchdown; when the engines stop the
+    // last of it flies on outward and is gone in a few seconds
+    const alt = lu.uLanderLocal.value.z;
+    const dustK = (1 - THREE.MathUtils.smoothstep(alt, 9, 58)) * THREE.MathUtils.smoothstep(t, M.T_LAND - 95, M.T_LAND - 90);
+    lunarDust.group.visible = nearSite && dustK > 0.003 && t < M.T_LAND + 6;
+    if (lunarDust.group.visible) {
+      lunarDust.group.position.copy(SITE_PAD).sub(origin);
+      const du = lunarDust.uniforms;
+      du.uT.value = t - M.T_LAND; du.uK.value = dustK;
+      du.uInner.value = 5 + 75 * Math.max(0, t - (M.T_LAND - 0.4));
+      du.uSunLocal.value.set(lu.uSunLocal.value.x, lu.uSunLocal.value.z, lu.uSunLocal.value.y);
+      du.uCamLocal.value.set(lu.uCamLocal.value.x, lu.uCamLocal.value.z, lu.uCamLocal.value.y);
+    }
   }
 
+  {
+    // re-entry: heating goes as sqrt(density) * speed^3; it peaks around 20 km and is gone by the landing burn
+    const bAltKm = S.boosterKm.length() - M.RG;
+    let heat = 0;
+    if (t > 320 && t < 404) { const v = speed(M.boosterPos, t); heat = Math.sqrt(Math.exp(-bAltKm / 7.5)) * v * v * v; }
+    const k = THREE.MathUtils.clamp(heat / 0.3, 0, 1) * (1 - THREE.MathUtils.smoothstep(t, 399, 404));
+    entryGlow.mesh.visible = k > 0.004;
+    entryGlow.uniforms.uK.value = k; entryGlow.uniforms.uTime.value = wall;
+  }
   smoke.update(t, origin, camWorld);
   trajectory.update(origin, t, false);
   // the crew deck only exists for its camera; there the hull stops casting shadow so sunlight falls through
@@ -559,7 +622,37 @@ function frame() {
   auditSubject.pos = subjectWorld; auditSubject.booster = !!S.focusBooster;
   const focusKm = _w.copy(subjectWorld).sub(EARTH_C).multiplyScalar(0.001);
   const T = sunTransmittance(focusKm, SUN, sunTransmission);
+  // the Moon eclipses the sun too: the ship arrives over the night side and comes down across the terminator
+  const moonR = _v.copy(subjectWorld).sub(MOON_PAD), mr = moonR.length();
+  let moonLit = 1;
+  if (mr < 6e7) { const hz = -Math.sqrt(Math.max(0, 1 - (1737400 * 1737400) / (mr * mr))); moonLit = THREE.MathUtils.smoothstep(moonR.dot(SUN) / mr, hz - 0.012, hz + 0.012); }
+  T.r *= moonLit; T.g *= moonLit; T.b *= moonLit;
+  subjectLit = Math.max(T.r, T.g, T.b);
   sunLight.color.setRGB(T.r, T.g, T.b, THREE.LinearSRGBColorSpace);
+  {
+    const nearMoonK = 1 - THREE.MathUtils.smoothstep(mr, 2.0e7, 6.0e7);
+    // near the Moon the second lamp is the Earth; in the Earth's shadow it is the Moon, enough to draw the hull's edge
+    earthLight.intensity = planet.uniforms.uSunI.value * (0.09 * nearMoonK + 0.07 * (1 - nearMoonK) * (1 - subjectLit));
+    earthLight.target.position.copy(subjectWorld).sub(origin);
+    earthLight.position.copy(earthLight.target.position).addScaledVector(nearMoonK > 0.5 ? _w.copy(EARTH_C).sub(subjectWorld).normalize() : _w.copy(S.localUp).multiplyScalar(0.6).add(_v.set(0, 0, -1)).normalize(), 2000);   // (in the Earth's shadow: a faint key from high on the camera's side, standing in for moonlight and the glow of the limb)
+    // work lights: two floods off the sunward quarter of the docked pair, on through the night-side undocking
+    const wl = (1 - subjectLit) * THREE.MathUtils.smoothstep(t, 3100, 3200) * (1 - THREE.MathUtils.smoothstep(t, 3900, 4300));
+    const up = S.localUp, north = _w.set(0, 0, -1);
+    // the same two lamps stand in for the light of the ship's own exhaust during the departure burn, which is
+    // flown in the Earth's shadow: a pale violet glow from astern, on either side of the plume
+    const burnGlow = (1 - subjectLit) * en.shipVac * THREE.MathUtils.smoothstep(t, M.T_TLI0 - 5, M.T_TLI0 + 4);
+    if (burnGlow > 0.001) {
+      workLights[0].color.setRGB(0.78, 0.7, 1.0); workLights[1].color.setRGB(0.78, 0.7, 1.0);
+      workLights[0].intensity = workLights[1].intensity = 5200 * burnGlow * (0.94 + 0.06 * Math.sin(wall * 31));
+      workLights[0].position.copy(S.ship).addScaledVector(S.shipAxis, -34).addScaledVector(up, 14).addScaledVector(north, 26).sub(origin);
+      workLights[1].position.copy(S.ship).addScaledVector(S.shipAxis, -40).addScaledVector(up, -10).addScaledVector(north, -24).sub(origin);
+    } else {
+      workLights[0].color.setRGB(1.0, 0.94, 0.86); workLights[1].color.setRGB(1.0, 0.94, 0.86);
+      workLights[0].intensity = workLights[1].intensity = 420 * wl;
+      workLights[0].position.copy(S.ship).addScaledVector(S.shipAxis, 22).addScaledVector(up, 16).addScaledVector(north, 22).sub(origin);
+      workLights[1].position.copy(S.tanker).addScaledVector(S.shipAxis, -22).addScaledVector(up, 16).addScaledVector(north, 22).sub(origin);
+    }
+  }
   sunLight.intensity = planet.uniforms.uSunI.value;
   const nearSite = camAlt < 2 && lookWorld.length() < 600;
   const shadowCentre = nearSite ? _v.set(0, 40, 0) : subjectWorld;
@@ -569,14 +662,18 @@ function frame() {
   const sc = sunLight.shadow.camera;
   if (sc.right !== box) { sc.left = -box; sc.right = box; sc.top = box; sc.bottom = -box; sc.near = 1; sc.far = 5000; sc.updateProjectionMatrix(); }
   smoke.uniforms.uSun.value.copy(SUN);
-  smoke.uniforms.uSunCol.value.setRGB(T.r * 3.0, T.g * 3.0, T.b * 3.0);
+  {
+    // steam and cryogenic vapour are white: they take the low sun's warmth only lightly
+    const tl = (T.r + T.g + T.b) / 3, ds = 0.62;
+    smoke.uniforms.uSunCol.value.setRGB((T.r + (tl - T.r) * ds) * 3.0, (T.g + (tl - T.g) * ds) * 3.0, (T.b + (tl - T.b) * ds) * 3.0);
+  }
   const sk = Math.max(0.05, Math.exp(-camAlt / 12));
   smoke.uniforms.uSky.value.setRGB(0.30 * sk + 0.02, 0.38 * sk + 0.02, 0.55 * sk + 0.03);
   scene.fog.density = 0.00004 * Math.exp(-camAlt / 4);
 
   planet.state.origin.copy(origin);
   planet.uniforms.uTime.value = wall;
-  planet.uniforms.uStars.value = 0.004 + 0.38 * THREE.MathUtils.smoothstep(camAlt, 30, 200);   // no stars in the dawn sky; a full sky above the air
+  planet.uniforms.uStars.value = 0.384 * THREE.MathUtils.smoothstep(camAlt, 60, 200);   // no stars in the dawn sky; a full sky above the air
   ground.uniforms.uTime.value = wall;
   ground.uniforms.uOrigin.value.copy(origin);
   grade.uniforms.uTime.value = wall % 10;
@@ -594,12 +691,30 @@ function frame() {
     updateEnv();
   }
 
-  renderer.toneMappingExposure = autoExp.update(dt, Number(params.get('exp') || 1));
+  {
+    // The launch is shot in open daylight, where a camera's exposure barely moves: sunlit steel is as bright at
+    // 60 km as on the pad. The meter is held to a tenth of a stop round the daylight setting, so no cut
+    // pumps, and the fire burns out to white as it does on film. After the boostback the range opens up.
+    let e = autoExp.update(dt, Number(params.get('exp') || 1));
+    // After the boostback the same rule holds, a little looser: one sun lights the whole flight, so a camera
+    // set for sunlit steel is right from the catch to the Moon. The iris may open about a stop over black space
+    // and the dim lunar ground, and properly only when the subject itself is in shadow (the night side of the
+    // orbit, the Moon's night side under earthlight). No shot goes dusk-dark because of one glint on the hull.
+    const open = THREE.MathUtils.smoothstep(t, 206, 236);
+    const moonK = 1 - THREE.MathUtils.smoothstep(S.shipKm.distanceTo(M.MOON_C), 3000, 20000), dark = 1 - subjectLit;
+    let lo = THREE.MathUtils.lerp(0.25, 0.24, moonK), hi = THREE.MathUtils.lerp(0.46, 0.56, moonK);
+    bloom.strength = THREE.MathUtils.lerp(0.22, 0.09, Math.max(moonK, open * THREE.MathUtils.smoothstep(camAlt, 60, 160)));   // no air on the Moon or in orbit: only the lens blooms
+    lo = THREE.MathUtils.lerp(lo, THREE.MathUtils.lerp(1.1, 1.0, moonK), dark); hi = THREE.MathUtils.lerp(hi, 2.2, dark);
+    if (rigName === 'cabin') hi = 3;
+    e = THREE.MathUtils.clamp(e, 0.295 * Math.pow(lo / 0.295, open), 0.315 * Math.pow(hi / 0.315, open));
+    renderer.toneMappingExposure = e;
+  }
+
   hud.setLetterbox(launched && director && !hud.visible && innerWidth / innerHeight > 1.3);
   publish(rigName);
   const shipSpeed = audio.on || hud.visible ? speed(M.shipPos, t) : 0;
   {
-    const onboardCam = rigName === 'onboard' || rigName === 'chase' || rigName === 'side' || rigName === 'booster';
+    const onboardCam = rigName === 'onboard' || rigName === 'chase' || rigName === 'side' || rigName === 'booster' || rigName === 'escort' || rigName === 'hero' || rigName === 'aft' || rigName === 'stageClose';
     const focusB = S.focusBooster || t < M.EV.HOTSTAGE;
     const srcPos = focusB ? S.booster : S.ship;
     audioCamera.dist = camWorld.distanceTo(srcPos);

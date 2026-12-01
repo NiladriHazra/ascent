@@ -91,8 +91,11 @@ void main() {
   vec2 uv = moonUV(m);
   vec3 alb = texture2D(uColor, uv).rgb;
   alb = pow(alb, vec3(2.2)) * 0.62;       // the mosaic is display-referred; the Moon's albedo is low
+  // at the poles the mosaic is low-sun photographs stretched along the meridians: fade to plain regolith there
+  float polar = smoothstep(0.955, 0.992, abs(m.z));
+  alb = mix(alb, vec3(0.205, 0.198, 0.188), 0.78 * polar);
   vec3 tn = texture2D(uNormal, uv).xyz * 2.0 - 1.0;
-  tn.xy *= uRelief;
+  tn.xy *= uRelief * (1.0 - 0.6 * polar);
   // tangent frame in world space
   vec3 eastM = normalize(vec3(-m.y, m.x, 0.0) + 1e-6);
   vec3 northM = cross(m, eastM);
@@ -112,7 +115,7 @@ void main() {
   float opp = 1.0 + 0.4 * exp(-phaseA * 14.0);
   float lit = mix(mu0, ls, 0.7) * opp * smoothstep(-0.03, 0.03, dot(n, uSun));
   vec3 col = alb * uSunI / PI * lit;
-  col += alb * vec3(0.35, 0.5, 0.8) * uSunI * 0.0008 * max(dot(N, uEarthDir), 0.0);   // earthshine
+  col += alb * vec3(0.35, 0.5, 0.8) * uSunI * 0.02 * (0.25 + 0.75 * max(dot(N, uEarthDir), 0.0)) * smoothstep(-0.1, 0.25, dot(n, uEarthDir));   // earthlight, opened up the way a long exposure shows it: the night side is never a black hole   // earthshine
   gl_FragColor = vec4(col, 1.0);
 }
 `;

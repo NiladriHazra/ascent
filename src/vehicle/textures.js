@@ -30,7 +30,7 @@ function hexTiles(rand, x0, x1, size) {
   for (let row = -1, y = -h; y < H + h; row++, y += h) {
     for (let x = x0 - w + (row & 1) * w / 2; x < x1 + w; x += w) {
       // ragged boundary: rows end a tile early or late
-      const edgeL = x0 + (rand() < 0.5 ? 0 : w * 0.5), edgeR = x1 - (rand() < 0.5 ? 0 : w * 0.5);
+      const edgeL = x0, edgeR = x1;   // a clean edge: the shield ends on a straight line along each chine
       if (x < edgeL || x > edgeR) continue;
       out.push([x, y]);
     }
@@ -137,9 +137,10 @@ export function steelSkin({ seed = 1, tiles = false, rings = true } = {}) {
     }
     for (const [x, y] of pts) {
       const fresh = false;            // flight tiles are uniformly black
-      const t = fresh ? 58 + rand() * 12 : 22 + rand() * 9;
+      const lot = rand();              // tiles come from different batches: a few sit a shade lighter or browner
+      const t = fresh ? 58 + rand() * 12 : 19 + rand() * 9 + (lot > 0.93 ? 9 + rand() * 9 : 0);
       hexPath(a, x, y, size - 1.1); a.fillStyle = `rgb(${t},${t},${t + 2})`; a.fill();
-      hexPath(r, x, y, size - 1.1); r.fillStyle = `rgb(0,${200 + rand() * 12},0)`; r.fill();   // matte with a faint even sheen
+      hexPath(r, x, y, size - 1.1); r.fillStyle = `rgb(0,${150 + rand() * 50},0)`; r.fill();   // matte with a faint even sheen
       hexPath(b, x, y, size - 1.1); b.fillStyle = 'rgb(150,150,150)'; b.fill();   // tiles sit flush: one plane, not gravel
       // pin dot at centre
       

@@ -91,7 +91,9 @@ export function createGround() {
           // vehicle tracks and erosion rills
           float rill = (1.0 - smoothstep(0.0, 0.03, abs(fbmLod(vec3(P.xz * 0.01, 5.0), 4, foot * 0.01)))) * 0.35;
           c *= 1.0 - rill;
-          c *= 0.8 + 0.4 * n3;
+          c *= (0.72 + 0.56 * n3) * (0.86 + 0.28 * n2);
+          // fine grit and pebbles close to the lens, fading with distance so nothing shimmers
+          c *= 1.0 + (fbmLod(vec3(P.xz * 4.0, 8.0), 3, foot * 4.0) - 0.0) * 0.5 * (1.0 - smoothstep(0.02, 0.2, foot));
           gRough = 0.95;
           // tidal pools on the flats: still water reflecting the sky
           float pools = smoothstep(0.26, 0.3, fbmLod(vec3(P.xz * 0.004, 7.0), 6, foot * 0.004) + 0.12 * n2 + 0.05 * n3) * smoothstep(250.0, 600.0, inland) * smoothstep(500.0, 900.0, length(P.xz));
@@ -101,13 +103,16 @@ export function createGround() {
           c = mix(c, wetSand, (1.0 - smoothstep(12.0, 26.0, inland)));
           gRough = mix(gRough, 0.35, (1.0 - smoothstep(6.0, 26.0, inland)));
           // man-made: apron, roads, gravel yard
-          float apron = step(abs(P.x + 8.0), 62.0) * step(abs(P.z), 58.0);
-          float road1 = step(abs(P.z + 34.0 + 3.0 * sin(P.x * 0.002)), 6.0) * step(P.x, -60.0);
-          float road2 = step(abs(P.x + 70.0), 5.0) * step(abs(P.z - 40.0), 140.0);
-          float yard = step(abs(P.x + 125.0), 75.0) * step(abs(P.z - 80.0), 75.0);
+          // edges a pixel soft (never stair-stepped), and frayed a little where dirt has washed over them
+          float ew = max(foot, 0.12), fray = (n3 + n2) * 0.9;
+          #define EDGE(d) clamp((d) / ew + 0.5, 0.0, 1.0)
+          float apron = EDGE(62.0 - abs(P.x + 8.0) + fray) * EDGE(58.0 - abs(P.z) + fray);
+          float road1 = EDGE(6.0 - abs(P.z + 34.0 + 3.0 * sin(P.x * 0.002)) + fray * 0.6) * EDGE(-60.0 - P.x);
+          float road2 = EDGE(5.0 - abs(P.x + 70.0) + fray * 0.6) * EDGE(140.0 - abs(P.z - 40.0));
+          float yard = EDGE(75.0 - abs(P.x + 125.0) + fray * 2.0) * EDGE(75.0 - abs(P.z - 80.0) + fray * 2.0);
           c = mix(c, gravel * (0.85 + 0.3 * n3), yard);
           c = mix(c, asphalt * (0.9 + 0.2 * n3), max(road1, road2));
-          vec3 con = concrete * (0.88 + 0.12 * n2 + 0.06 * n3);
+          vec3 con = concrete * (0.84 + 0.16 * n2 + 0.08 * n3) * (0.82 + 0.5 * (n1 + 0.5) * 0.5);   // slabs poured at different times, water stains, tyre grime
           // slab joints every 6 m
           vec2 j = abs(fract(P.xz / 6.0) - 0.5);
           con *= 1.0 - 0.25 * smoothstep(0.485, 0.5, max(j.x, j.y)) * (1.0 - smoothstep(0.3, 1.5, foot));

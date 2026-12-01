@@ -36,7 +36,7 @@ const frag = /* glsl */`
 #include <logdepthbuf_pars_fragment>
 ${HASH}
 ${NOISE}
-uniform float uTime, uI, uDiamonds, uVac, uHue, uSeed;
+uniform float uTime, uI, uDiamonds, uVac, uHue, uSeed, uSoft;
 varying vec2 vUv;
 varying vec3 vN, vV;
 varying float vOn;
@@ -45,23 +45,26 @@ void main() {
   #include <logdepthbuf_fragment>
   if (vOn < 0.01) discard;
   float a = vUv.y;                               // 0 nozzle .. 1 tail (cylinder uv runs top->bottom)
-  a = 1.0 - a;
+  a = clamp(1.0 - a, 0.0, 1.0);   // interpolation can overshoot by a hair at the rim, and pow() of a negative is NaN: a dashed ring
   float facing = abs(dot(normalize(vN + 1e-6), normalize(vV + 1e-6)));   // guarded: vertices beside the lens
-  float body = pow(facing, mix(1.6, 0.8, uVac));
+  float body = pow(facing, mix(1.05, 0.8, uVac) + 1.6 * uSoft);
   float n = gnoise(vec3(vUv.x * 9.0 + uSeed, a * 7.0 - uTime * 9.0, uTime * 1.3));
   float n2 = gnoise(vec3(vUv.x * 23.0 - uSeed, a * 19.0 - uTime * 21.0, 3.0));
   // fade in from the nozzle exit: a lit ring right at a = 0 reads as a dotted ellipse when seen edge-on
-  float fall = pow(1.0 - a, mix(1.8, 1.1, uVac)) * smoothstep(0.0, mix(0.05, 0.18, uVac), a);
+  float fall = pow(max(1.0 - a, 0.0), mix(1.8, 1.1, uVac)) * smoothstep(0.0, mix(0.05, 0.18, uVac), a);
   // shock diamonds: bright knots that fade down the plume, only in thick air
   float dia = pow(0.5 + 0.5 * cos(a * 6.2831 * 4.5), 6.0) * (1.0 - smoothstep(0.1, 0.65, a)) * uDiamonds;
   float I = body * fall * (0.72 + 0.28 * n + 0.12 * n2) + dia * body * 1.6;
+  // the sheath is torn, afterburning gas: slow rolling gaps, ragged toward the tail
+  float n3 = gnoise(vec3(vUv.x * 5.0 + uSeed, a * 3.2 - uTime * 4.0, uTime * 0.6));
+  I *= mix(1.0, clamp(0.55 + 0.9 * n3 + 0.5 * n * a, 0.0, 1.6), uSoft);
   // seen end-on, a thin tube collapses to rings that alias into dotted circles: let the glow carry it instead
   I *= 1.0 - 0.9 * smoothstep(0.8, 0.96, vAx);
   // colour: violet-white core at the nozzle, orange body, red tail; vacuum leans blue-violet and pale
   // methalox, as photographed: violet-white at the nozzles, salmon-pink body, orange tail
   vec3 core = vec3(1.0, 0.9, 1.0);
-  vec3 mid = mix(vec3(1.0, 0.56, 0.5), vec3(0.72, 0.58, 1.0), uVac);
-  vec3 tail = mix(vec3(1.0, 0.42, 0.14), vec3(0.38, 0.32, 0.9), uVac);
+  vec3 mid = mix(vec3(1.0, 0.6, 0.36), vec3(0.72, 0.58, 1.0), uVac);
+  vec3 tail = mix(vec3(1.0, 0.36, 0.1), vec3(0.38, 0.32, 0.9), uVac);
   vec3 c = mix(core, mid, smoothstep(0.02, 0.3, a));
   c = mix(c, tail, smoothstep(0.35, 1.0, a));
   c = mix(c, vec3(0.75, 0.55, 1.0), uHue * (1.0 - smoothstep(0.0, 0.2, a)));
@@ -90,7 +93,7 @@ function plumeMaterial(seed) {
   return new THREE.ShaderMaterial({
     vertexShader: vert, fragmentShader: frag,
     uniforms: {
-      uTime: { value: 0 }, uI: { value: 1 }, uDiamonds: { value: 1 }, uVac: { value: 0 }, uHue: { value: 0.4 }, uSeed: { value: seed },
+      uTime: { value: 0 }, uI: { value: 1 }, uDiamonds: { value: 1 }, uVac: { value: 0 }, uHue: { value: 0.4 }, uSeed: { value: seed }, uSoft: { value: 0 },
       uLen: { value: 10 }, uR0: { value: 0.6 }, uR1: { value: 1.2 }, uSpread: { value: 0 },
     },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -101,13 +104,18 @@ function plumeMaterial(seed) {
  * Fire for one vehicle. spots: engine exits [x, y, z, ring] in the vehicle frame (bell exit at y).
  * exitR: bell exit radius per spot.
  */
-export function createEngineFire(spots, exitR, { cluster = 4.5, seed = 1, faint = false } = {}) {
+export function createEngineFire(spots, exitR, { cluster = 4.5, seed = 1, faint = false, thruster = false } = {}) {
   const group = new THREE.Group();
   const cores = new THREE.Mesh(plumeGeometry(spots), plumeMaterial(seed));
   cores.frustumCulled = false;
   const big = new THREE.Mesh(plumeGeometry([[0, Math.min(...spots.map((s) => s[1])), 0]]), plumeMaterial(seed + 7));
   big.frustumCulled = false;
-  group.add(cores, big);
+  // around the merged column, a wider, fainter, ragged sheath where unburnt methane meets the air and burns
+  const sheath = new THREE.Mesh(plumeGeometry([[0, Math.min(...spots.map((s) => s[1])), 0]]), plumeMaterial(seed + 13));
+  sheath.frustumCulled = false;
+  sheath.material.uniforms.uSoft.value = 1;
+  sheath.material.uniforms.uHue.value = 0;
+  group.add(cores, big, sheath);
   // light thrown onto the vehicle, the smoke and the pad
   const light = new THREE.PointLight(0xffa050, 0, 0, 2);
   light.position.set(0, -12, 0);
@@ -118,6 +126,7 @@ export function createEngineFire(spots, exitR, { cluster = 4.5, seed = 1, faint 
   const radii = spots.map((s, i) => (Array.isArray(exitR) ? exitR[i] : exitR));
   return {
     group,
+    bell: 0,
     /** k: thrust 0..1, lit: predicate (index) => bool, air: density 0..1, t: seconds. */
     update(k, lit, air, t) {
       const vac = 1 - Math.min(1, air * 4.0);
@@ -133,18 +142,34 @@ export function createEngineFire(spots, exitR, { cluster = 4.5, seed = 1, faint 
       cu.uTime.value = t; cu.uVac.value = vac;
       cu.uLen.value = (7 + 14 * vac) * (0.6 + 0.4 * k);
       cu.uR0.value = r0 * 0.92; cu.uR1.value = r0 * (1.15 + 2.2 * vac); cu.uSpread.value = 0.0;
-      cu.uI.value = 38 * k * (1 - 0.99 * vac); cu.uDiamonds.value = 1 - vac;   // in vacuum the nozzles glow, the plume barely shows
+      cu.uI.value = 20 * k * (1 - 0.99 * vac); cu.uDiamonds.value = 1 - vac;   // in vacuum the nozzles glow, the plume barely shows
       const bu = big.material.uniforms;
       bu.uTime.value = t; bu.uVac.value = vac;
       const frac = n / spots.length;
-      bu.uLen.value = (95 + 140 * vac + 160 * vac * vac) * (0.5 + 0.5 * k) * (0.5 + 0.5 * frac);
-      bu.uR0.value = cluster * (0.5 + 0.5 * frac) * 0.9;
-      bu.uR1.value = cluster * (0.82 + 6.0 * vac * vac) * (0.6 + 0.4 * frac);   // a narrow column at sea level, as in launch photos
+      bu.uLen.value = (150 + 110 * vac + 160 * vac * vac) * (0.5 + 0.5 * k) * (0.5 + 0.5 * frac);   // at sea level the flame is longer than the booster
+      bu.uR0.value = cluster * (0.5 + 0.5 * frac) * 1.0;
+      bu.uR1.value = cluster * (1.3 + 6.0 * vac * vac) * (0.6 + 0.4 * frac);   // a narrow column at sea level, as in launch photos
       bu.uSpread.value = vac * 1.5;
-      bu.uI.value = (26 * (1 - vac) + 0.012 * vac) * k * (0.35 + 0.65 * frac);   // bright enough to read against sunlit steam
+      bu.uSoft.value = this.softBell || 0;   // the late burns in vacuum: a torn, soft-edged bell, never a flat cone
+      bu.uI.value = (7.5 * (1 - vac) + 0.1 * vac * this.bell + 0.012 * vac * (1 - this.bell)) * k * (0.35 + 0.65 * frac);   // bright enough to read against sunlit steam
+      const su = sheath.material.uniforms;
+      su.uTime.value = t; su.uVac.value = vac;
+      su.uLen.value = bu.uLen.value * 1.22;
+      su.uR0.value = bu.uR0.value * 1.12; su.uR1.value = bu.uR1.value * (1.9 - 0.6 * vac); su.uSpread.value = 0.35 + vac * 1.5;
+      su.uI.value = (2.6 * (1 - vac) * (1 - vac)) * k * (0.35 + 0.65 * frac);
+      su.uDiamonds.value = 0;
+      sheath.visible = n > 0 && vac < 0.97 && !faint;
       bu.uDiamonds.value = 0.35 * (1 - vac);
-      if (faint) { cu.uI.value *= 0.12; cu.uLen.value *= 0.5; big.visible = false; light.intensity = 0; cores.visible = n > 0; return; }
-      big.visible = n > 0 && vac < 0.9;   // a vacuum plume is invisible; the nozzles and their glow carry the burn
+      if (thruster) {
+        // small landing thrusters in a vacuum: each a pale, quickly spreading violet cone, and their light on the hull
+        cu.uVac.value = 1; cu.uDiamonds.value = 0; cu.uSpread.value = 0.6;
+        cu.uLen.value = 15 * (0.7 + 0.3 * k); cu.uR0.value = r0 * 0.8; cu.uR1.value = r0 * 4.6; cu.uI.value = 2.4 * k;
+        big.visible = false; sheath.visible = false; cores.visible = n > 0;
+        light.color.setRGB(0.72, 0.66, 1.0); light.intensity = 170 * k; light.position.y = spots[0][1] - 9;
+        return;
+      }
+      if (faint) { cu.uI.value *= 0.12; cu.uLen.value *= 0.5; big.visible = false; sheath.visible = false; light.intensity = 0; cores.visible = n > 0; return; }
+      big.visible = n > 0 && (vac < 0.9 || this.bell > 0.01);   // in thin air the plume spreads into a broad, faint bell (bell = 0: nozzle glow only)
       // in vacuum a Raptor's core is invisible beside its glowing nozzle; drawn anyway, the flared tubes'
       // rims line up into a dashed ring seen from the hull
       cores.visible = n > 0;

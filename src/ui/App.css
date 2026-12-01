@@ -23,33 +23,39 @@
 .ascent-dock .dock-dot { background: #ffb067 !important; box-shadow: 0 0 8px #ffb067; }
 
 /* title card */
-.ascent-title { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; text-align: center; transition: opacity 1.6s ease, filter 1.6s ease;
-  background: radial-gradient(120% 90% at 50% 115%, rgba(255,150,80,0.10), rgba(0,0,0,0) 60%), linear-gradient(180deg, rgba(3,5,9,0.66), rgba(3,5,9,0.18) 55%, rgba(3,5,9,0.7)); }
-.ascent-title.gone { opacity: 0; filter: blur(8px); pointer-events: none; }
-.ascent-title .wrap { display: grid; gap: 24px; justify-items: center; padding-inline: 24px; }
-.ascent-title .eyebrow { font: 600 11px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.44em; text-transform: uppercase; color: rgba(255,176,103,0.9); opacity: 0; animation: atFade 1.2s 0.1s ease forwards; }
-.ascent-title h1 { margin: 0; font: 200 clamp(46px, 9.5vw, 128px)/1 "Geist", system-ui, sans-serif; letter-spacing: 0.42em; margin-right: -0.42em; color: #f5f6f8; }
-.ascent-title h1 span { display: inline-block; opacity: 0; filter: blur(16px); transform: translateY(20px); animation: atBlur 1.3s cubic-bezier(.2,.7,.2,1) forwards; }
-@keyframes atBlur { to { opacity: 1; filter: blur(0); transform: none; } }
-@keyframes atFade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.ascent-title p { margin: 0; max-width: 44ch; font: 400 15px/1.65 "Geist", system-ui, sans-serif; color: rgba(242,244,247,0.72); opacity: 0; animation: atFade 1.2s 1.2s ease forwards; }
-.ascent-title .launch { opacity: 0; animation: atFade 1s 1.7s ease forwards; margin-top: 8px; }
-.ascent-title .launch button { all: unset; cursor: pointer; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 30px; }
-.ascent-title .launch button:disabled { cursor: default; }
+.ascent-title { position: fixed; inset: 0; z-index: 8; pointer-events: none; transition: opacity 1.2s ease, filter 1.2s ease;
+  background: linear-gradient(180deg, rgba(3,5,9,0.28), rgba(3,5,9,0) 22%, rgba(3,5,9,0) 62%, rgba(3,5,9,0.45)); }
+.ascent-title.gone { opacity: 0; filter: blur(6px); }
+.ascent-title.gone * { pointer-events: none !important; }
+.ascent-title .eyebrow { position: absolute; left: max(28px, env(safe-area-inset-left)); top: max(26px, env(safe-area-inset-top));
+  font: 600 11px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.32em; text-transform: uppercase; color: rgba(244,245,247,0.72);
+  opacity: 0; animation: atFade 1.2s 0.4s ease forwards; }
+.ascent-title .launch { position: absolute; left: 50%; bottom: max(84px, calc(env(safe-area-inset-bottom) + 84px)); transform: translateX(-50%);
+  display: grid; gap: 16px; justify-items: center; pointer-events: auto; opacity: 0; animation: atFade 1s 0.8s ease forwards; }
+.ascent-title .status { display: inline-flex; align-items: center; gap: 9px; font: 500 11px/1 "Geist Mono", ui-monospace, monospace;
+  letter-spacing: 0.14em; text-transform: uppercase; color: rgba(244,245,247,0.78); }
+.ascent-title .status i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,176,103,0.9); animation: atPulse 1.4s ease-in-out infinite; }
+.ascent-title .status i.go { background: #6fe3a1; box-shadow: 0 0 10px rgba(111,227,161,0.7); animation: none; }
+@keyframes atPulse { 50% { opacity: 0.3; } }
+.ascent-title .launch button { all: unset; cursor: pointer; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 29px; }
+.ascent-title .launch button:disabled { cursor: default; opacity: 0.5; }
 .ascent-title .launch button:focus-visible { outline: 2px solid #ffb067; outline-offset: 4px; }
 .ascent-title .shine { font: 600 12px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.36em; text-transform: uppercase; margin-right: -0.36em;
-  background: linear-gradient(110deg, rgba(242,244,247,0.6) 35%, #fff 50%, rgba(242,244,247,0.6) 65%); background-size: 220% 100%;
+  background: linear-gradient(110deg, rgba(242,244,247,0.7) 35%, #fff 50%, rgba(242,244,247,0.7) 65%); background-size: 220% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: atShine 3.4s linear infinite; }
 @keyframes atShine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
-.ascent-title .hint { font: 500 11px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(242,244,247,0.4); opacity: 0; animation: atFade 1s 2.2s ease forwards; }
+@keyframes atFade { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.ascent-title .eyebrow { animation-name: atFadeIn; }
+@keyframes atFadeIn { from { opacity: 0; } to { opacity: 1; } }
+.ascent-title .hint { font: 500 10px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(242,244,247,0.42); }
+.ascent-title .signature { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 9px;
+  font: 500 11px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.22em; text-transform: uppercase; color: rgba(244,245,247,0.5); opacity: 0; animation: atFade 1.2s 1.4s ease forwards; }
+.ascent-title .signature img { opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) {
   .ascent-title *, .ascent-title { animation: none !important; transition: none !important; }
-  .ascent-title h1 span, .ascent-title p, .ascent-title .launch, .ascent-title .hint, .ascent-title .eyebrow { opacity: 1; filter: none; transform: none; }
+  .ascent-title .launch, .ascent-title .eyebrow, .ascent-title .signature { opacity: 1; }
 }
-
-.ascent-title .signature { position: fixed; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 9px;
-  font: 500 11px/1 "Geist", system-ui, sans-serif; letter-spacing: 0.22em; text-transform: uppercase; color: rgba(244,245,247,0.5); opacity: 0; animation: atFade 1.2s 2.6s ease forwards; }
-.ascent-title .signature img { opacity: 0.8; }
+@media (max-width: 560px) { .ascent-title .eyebrow { letter-spacing: 0.2em; font-size: 10px; } }
 
 /* free-camera hint: one quiet line, shown on entering the free camera, then gone */
 .ascent-hint { position: fixed; left: 50%; bottom: max(64px, calc(env(safe-area-inset-bottom) + 64px)); transform: translate(-50%, 6px);

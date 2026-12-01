@@ -12,3 +12,7 @@ tools/CODEX_BRIEF.md
 *.mp4
 .DS_Store
 .claude/
+tools/review*/
+tools/postlaunch_review/
+tools/r1/
+tools/t_land.txt

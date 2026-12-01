@@ -49,14 +49,14 @@ void main() {
   float wob = 0.78 + 0.16 * gnoise(vec3(cos(ang) * 2.2, sin(ang) * 2.2, seed)) + 0.08 * gnoise(vec3(p * 5.0, seed + 3.0));
   float d = r / wob;
   if (d > 1.0) discard;
-  float body = (1.0 - smoothstep(0.72, 1.0, d));   // a defined, cauliflower edge rather than a soft fog blob
+  float body = (1.0 - smoothstep(0.5, 1.0, d));   // a defined, cauliflower edge rather than a soft fog blob
   float detail = clamp(0.75 + 0.35 * fbm(vec3(p * 2.6, seed), 4), 0.0, 1.2);
   float alpha = clamp(body * detail * vData.y, 0.0, 1.0);
   if (alpha < 0.004) discard;
   // fake sphere normal for lighting
   vec3 n = normalize(vec3(p * 0.55, sqrt(max(0.0, 1.0 - d * d)) + 0.6));   // a soft, rounded lobe: no dark rim, so puffs never read as rings
   float wrap = 0.55 + 0.45 * clamp((dot(n, vViewSun) + 0.45) / 1.45, 0.0, 1.0);   // flatter: volume, not a ball
-  float back = pow(max(0.0, -vViewSun.z), 4.0) * (1.0 - body) * 0.6;   // silver lining when backlit
+  float back = pow(max(0.0, -vViewSun.z), 4.0) * body * (1.0 - body) * 0.5;   // fades out again at the very edge: a glow, never an outline   // silver lining when backlit
   vec3 col = uSunCol * (wrap * 0.8 + back) + uSky * (0.4 + 0.2 * n.y);
   col *= 1.35;   // water vapour and exhaust condensate are bright white
   col *= mix(0.55, 1.0, vData.y);   // thick smoke self-shadows
@@ -124,8 +124,8 @@ export function createSmoke() {
   const puffs = [];
   // 1. the ground cloud: exhaust and deluge steam rolling outward from under the mount
   // deluge steam and exhaust: a white wall that rolls out hundreds of metres along the ground
-  for (let i = 0; i < 4200; i++) {
-    const te = -3.5 + Math.pow(rand(), 1.4) * 26;
+  for (let i = 0; i < 2600; i++) {
+    const te = -3.1 + Math.pow(rand(), 0.72) * 11.1;   // builds with the engines' ramp, pours until the vehicle has cleared the tower
     const a = rand() * Math.PI * 2;
     puffs.push({ kind: 0, te, a, v: 45 + rand() * 105, rise: 3 + rand() * 16, s0: 10 + rand() * 12, seed: rand(), life: 600, h0: 1 + rand() * 6, jitter: rand() });
   }
@@ -142,9 +142,9 @@ export function createSmoke() {
   // 4. the booster's landing burn kicking up spray and steam around the tower
   // the exhaust only reaches the ground in the last seconds, when the booster is low over the mount: a low skirt of
   // spray around the base, never a fog bank between the camera and the catch
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 520; i++) {
     const te = M.EV.CATCH - 7 + rand() * 7;
-    puffs.push({ kind: 3, te, a: rand() * Math.PI * 2, v: 20 + rand() * 40, rise: 1 + rand() * 6, s0: 11 + rand() * 9, seed: rand(), life: 300, jitter: rand() });   // broad, overlapping: a billow, not cotton balls
+    puffs.push({ kind: 3, te, a: rand() * Math.PI * 2, v: 20 + rand() * 40, rise: 1 + rand() * 6, s0: 15 + rand() * 16, seed: rand(), life: 300, jitter: rand() });   // broad, overlapping: a billow, not cotton balls
   }
 
   // 5. cryogenic venting on the pad: cold white vapour from the booster's top vents, the ship's vents and the
@@ -181,14 +181,15 @@ export function createSmoke() {
   /** World (pad-frame metres) position of a live puff. */
   function place(pf, age, rootAge, out) {
     if (pf.kind === 0) {
-      const r = pf.v * 3.6 * (1 - Math.exp(-age / 7));   // rolls out a few hundred metres, not to the horizon
-      // steam hugs the ground and only slowly towers up, mostly near the mount
-      const h = pf.h0 + pf.rise * rootAge * 0.45 * Math.exp(-r / 400) + Math.max(0, r - 60) * 0.018;
+      const r = pf.v * 1.5 * (1 - Math.exp(-age / 6)) * (1 - 0.8 * Math.max(0, -pf.cos));   // the trench throws it seaward: less rolls back over the tank farm   // rolls out a couple of hundred metres, not to the horizon
+      // steam billows up over the mount and the trench and thins to a low skirt at its edge; every puff has its
+      // own ceiling, so the top is lumpy, never a flat-topped bank
+      const h = pf.h0 + (pf.rise * rootAge * 0.95 + pf.jitter * pf.jitter * 30 * (1 - Math.exp(-age / 5))) * Math.exp(-r / 170) + Math.max(0, r - 60) * 0.018;
       return out.set(pf.cos * (r + 14), h, pf.sin * (r + 14)).addScaledVector(wind, age);
     }
     if (pf.kind === 1) {
       const drift = pf.v * (1 - Math.exp(-age / 6)) * 5;
-      out.copy(pf.base).addScaledVector(pf.axis, -25 - 15 * Math.min(age, 4));
+      out.copy(pf.base).addScaledVector(pf.axis, -150 - 28 * Math.min(age, 4));   // the trail forms where the flame ends, never over it
       out.x += pf.cos * drift; out.z += pf.sin * drift;
       out.addScaledVector(wind, age * (1 + pf.alt * 0.4));
       out.y -= Math.min(age, 60) * 0.3;
@@ -214,11 +215,11 @@ export function createSmoke() {
     if (pf.kind === 0) {
       size = pf.s0 + 5.5 * rootAge + age * 0.6;
       alpha = 0.95 * Math.min(1, age * 2.5) * Math.exp(-age / 320);
-      glow = Math.exp(-age / 1.0) * (t < 8 ? 1 : 0.2);
+      glow = Math.exp(-age / 1.0) * 0.45;
     } else if (pf.kind === 1) {
       size = (pf.s0 + 4 * rootAge + age * 0.35) * (1 + pf.alt * 0.35);
-      alpha = (0.3 * pf.thin + 0.03 * Math.exp(-pf.alt / 12)) * Math.min(1, age * 3) * Math.exp(-age / 500);   // no exhaust column hangs in the near-vacuum above ~40 km
-      glow = Math.exp(-age / 0.8) * 1.5;
+      alpha = (0.2 * pf.thin + 0.02 * Math.exp(-pf.alt / 12)) * Math.min(1, age * 1.2) * Math.exp(-age / 500);   // no exhaust column hangs in the near-vacuum above ~40 km
+      glow = Math.exp(-age / 0.8) * 0.7;
     } else if (pf.kind === 2) {
       // vented gas in near-vacuum: it balloons and thins to nothing within seconds, never hangs as clumps
       size = pf.s0 + 70 * rootAge;
@@ -226,11 +227,11 @@ export function createSmoke() {
       glow = Math.exp(-age / 0.6) * 2.0;
     } else if (pf.kind === 4) {
       size = pf.s0 * pf.vent[3] + 2.2 * rootAge * pf.vent[3];
-      alpha = 0.5 * Math.min(1, age * 4) * (1 - age / pf.life);
+      alpha = 0.3 * Math.min(1, age * 3) * (1 - age / pf.life) * (1 - age / pf.life);
       glow = 0;
     } else {
-      size = pf.s0 + 8 * rootAge;
-      alpha = 0.16 * Math.min(1, age * 2) * Math.exp(-age / 60);
+      size = pf.s0 + 10 * rootAge;
+      alpha = 0.085 * Math.min(1, age * 1.2) * Math.exp(-age / 60);   // many thin, wide puffs: a haze of spray, not separate balls
       glow = Math.exp(-age / 0.6) * 0.8;
     }
     out[0] = size; out[1] = alpha; out[2] = pf.seed; out[3] = glow;
@@ -256,7 +257,7 @@ export function createSmoke() {
       for (let i = 0; i < puffs.length; i++) {
         const pf = puffs[i];
         const age = t - pf.te;
-        if (age < 0 || age > pf.life || (pf.kind === 0 && pf.te > 6)) continue;
+        if (age < 0 || age > pf.life) continue;
         const rootAge = Math.sqrt(age);
         style(pf, t, age, rootAge, st);
         if (st[1] < 0.003) continue;
