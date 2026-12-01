@@ -1,0 +1,14 @@
+node_modules/
+dist/
+release/
+assets-raw/
+tools/film/
+tools/film_*/
+tools/audit*/
+tools/*.wav
+tools/*.png
+tools/*.log
+tools/CODEX_BRIEF.md
+*.mp4
+.DS_Store
+.claude/
